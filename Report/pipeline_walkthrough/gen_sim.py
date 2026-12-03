@@ -365,6 +365,17 @@ def decode(word):
 PAL = 6
 
 
+def swap_issue_factory(inst):
+    def swap_issue(n, cyc):
+        """True when inst[n] is SWAP micro-op 2 waiting in ID while micro-op 1 of the same word is issued."""
+        i = inst[n]
+        if i['op'] != 'SWAP' or i['uop'] != 2 or n == 0:
+            return False
+        p = inst[n - 1]
+        return p['op'] == 'SWAP' and p['uop'] == 1 and p['stages'].get(cyc) == 'D' and p['stages'].get(cyc + 1) == 'E1'
+    return swap_issue
+
+
 def program(run, asm_path, title, note):
     mem, lst = assemble(open(asm_path).read())
     src = {a: s.split('#')[0].strip() for a, w, s in lst}
@@ -389,6 +400,7 @@ def program(run, asm_path, title, note):
         i['memread'] = c.get('memread') == '1'
         i['ret'] = c.get('ret') == '1'
     cycles = []
+    swap_issue = swap_issue_factory(inst)
     for cyc in range(first, last + 1):
         occ = {}
         for n, i in enumerate(inst):
@@ -408,7 +420,10 @@ def program(run, asm_path, title, note):
             ws, txt = stage_info(i['op'], s, i['uop'], taken, hw=i.get('hw', False))
             if s == 'D' and i.get('killed_id') and i['stages'].get(cyc + 1) == 'x':
                 txt = 'This word is on the wrong path; it is discarded at the end of the cycle (flush / RET / interrupt).'
-            if stalled:
+            if stalled and swap_issue(n, cyc):
+                txt = ('SWAP micro-op 1 is issued to EX1 this cycle. The same word stays in IF/ID (PC holds) and is '
+                       'decoded again next cycle as micro-op 2.')
+            elif stalled:
                 txt = 'Stalled in ID this cycle (see the events below); PC and IF/ID hold, a bubble enters EX1.'
             if s == 'E1' and i['stages'].get(cyc + 1) == 'x':
                 txt = 'Killed: a jump is taken in EX2 this cycle, so e1_we = 0 and this instruction writes nothing.'
@@ -419,13 +434,17 @@ def program(run, asm_path, title, note):
         # stalls
         for n, i in enumerate(inst):
             if i['stages'].get(cyc) == 'D' and i['stages'].get(cyc + 1) == 'D' and not i.get('halt'):
+                if swap_issue(n, cyc):
+                    ev.append(['stall', f'<b>{i["name"]}</b>: micro-op 1 goes to EX1 (writes Rdst); the same word stays in '
+                                        f'IF/ID and PC holds, so it is decoded again next cycle as micro-op 2 (writes Rsrc).'])
+                    continue
+                if i['op'] == 'SWAP' and i['uop'] == 2:
+                    continue        # a real stall of the SWAP word is reported once, on micro-op 1
                 why = 'load-use: an operand is still being loaded'
                 for s in ('E1', 'E2', 'M'):
                     for m in occ.get(s, []):
                         if inst[m].get('ret'):
                             why = 'a RET/RTI is in flight, so nothing new is issued until the return address arrives'
-                if i['op'] == 'SWAP' and i['uop'] == 1:
-                    why = 'SWAP: the same word is decoded again for micro-op 2'
                 ev.append(['stall', f'<b>{i["name"]}</b> waits in ID: {why}. PC holds, a bubble goes to EX1.'])
             if i.get('halt') and i['stages'].get(cyc) == 'D' and min(k for k, v in i['stages'].items() if v == 'D') == cyc:
                 ev.append(['halt', 'HLT reached ID: the CPU is halted (only RESET restarts it).'])
@@ -485,7 +504,7 @@ PROGS = [
 ]
 
 STAGEX = {'F': 400, 'D': 1230, 'E1': 2060, 'E2': 2930, 'M': 3560, 'W': 4130}
-data = dict(wires=W, shapes=SHAPES, instr=INSTR, progs=PROGS, stagex=STAGEX, view=[90, 0, 4210, 1900])
+data = dict(wires=W, shapes=SHAPES, instr=INSTR, progs=PROGS, stagex=STAGEX, view=[90, 0, 4690, 1900])
 out = SCR + '/sim/data.json'
 json.dump(data, open(out, 'w'), separators=(',', ':'))
 print(os.path.getsize(out), 'bytes;', len(W), 'wires;', len(INSTR), 'instruction views;', [len(p['cycles']) for p in PROGS])
