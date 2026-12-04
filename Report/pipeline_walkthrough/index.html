@@ -155,8 +155,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,.cell:focus-visibl
 </div>
 
 <div class="strip" id="strip"></div>
-<div class="plate" id="plate"><svg id="sch" viewBox="90 0 4690 1900" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Processor schematic with the wires used in this step highlighted">
-  <image href="schema.png" x="90" y="0" width="4690" height="1900"/>
+<div class="plate" id="plate"><svg id="sch" viewBox="90 0 4995 2068" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Processor schematic with the wires used in this step highlighted">
+  <image href="schema.png" x="90" y="0" width="4995" height="2068"/>
   <g id="blocks"></g><g id="halos"></g><g id="flows"></g>
 </svg></div>
 <p class="hint">Drag to move around the schematic, use the zoom buttons, or click a cell of the chart. Arrow keys step.</p>
@@ -185,13 +185,13 @@ button:focus-visible,input:focus-visible,select:focus-visible,.cell:focus-visibl
 <script>
 (function(){
 const ST=['F','D','E1','E2','M','W'], SN={F:'IF',D:'ID',E1:'EX1',E2:'EX2',M:'MEM',W:'WB'};
-const REG={F:[90,180,760,980],D:[740,60,1000,1020],E1:[1680,180,850,1260],E2:[2440,180,850,950],MW:[3200,380,1100,420],ctl:[90,1380,1880,520],all:[90,0,4690,1900]};
+const REG={F:[90,180,760,1148],D:[740,60,1000,1188],E1:[1680,180,850,1428],E2:[2440,180,1155,1118],MW:[3486,380,1119,490],ctl:[90,1548,1880,520],all:[90,0,4995,2068]};
 const VIEWFOR={F:'F',D:'D',E1:'E1',E2:'E2',M:'MW',W:'MW'};
 const GROUPS=[['One operand',['NOP','HLT','SETC','NOT','INC','OUT','IN']],['Two operands',['MOV','SWAP','ADD','SUB','AND','IADD','CMP','SHR','SHL']],
   ['Memory',['PUSH','POP','LDM','LDD','STD']],['Control',['JZ','JN','JC','JMP','CALL','RET','INT','RTI']]];
 const $=id=>document.getElementById(id);
 const svgNS='http://www.w3.org/2000/svg';
-let D=null, mode='ins', insIdx=9, progIdx=0, step=0, timer=null, follow=true, view='all', vb=[90,0,4690,1900], drag=null;
+let D=null, mode='ins', insIdx=9, progIdx=0, step=0, timer=null, follow=true, view='all', vb=[90,0,4995,2068], drag=null;
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const col=i=>i===-1?css('--bad'):i===-2?css('--fwd'):css('--c'+i);
 
@@ -300,7 +300,7 @@ function render(reset){
     if(reset){const sc=$('chart').parentElement;sc.scrollLeft=0}
     else{const cell=$('chart').querySelector('.hd.col');if(cell){const sc=$('chart').parentElement;const x=cell.offsetLeft-sc.clientWidth/2;sc.scrollLeft=Math.max(0,x)}}
     $('stages-h').textContent=`What each stage does in cycle ${cyc}`;
-    $('stagelist').innerHTML=ST.map(s=>{const t=C.stages[s];if(!t)return `<div class="st"><b class="tag" style="background:var(--s${s})">${SN[s]}</b><div class="tx" style="color:var(--muted)">${s==='F'&&held?'PC and RAM port A hold (adv = 0): the next word waits until the stall ends.':s==='F'?'No instruction is counted in IF this cycle: the PC is being redirected, a vector word is being read, or the CPU has halted.':'empty (bubble)'}</div></div>`;
+    $('stagelist').innerHTML=ST.map(s=>{const t=C.stages[s];if(!t)return `<div class="st"><b class="tag" style="background:var(--s${s})">${SN[s]}</b><div class="tx" style="color:var(--muted)">${s==='F'&&held?'PC and RAM port A hold (stall_fd = 1): the next word waits until the stall ends.':s==='F'?'No instruction is counted in IF this cycle: the PC is being redirected, a vector word is being read, or the CPU has halted.':'empty (bubble)'}</div></div>`;
       const I=P.inst[t.i];return `<div class="st"><b class="tag" style="background:var(--s${s})">${SN[s]}</b><div style="--who:${col(I.color)}"><div class="nm">${I.name}</div><div class="tx">${t.text}</div></div></div>`}).join('');
     const ev=C.ev.map(e=>`<div class="${e[0]}">${e[1]}</div>`);
     if(C.chg.length)ev.push(`<div>After the edge: ${C.chg.join(', ')}.</div>`);

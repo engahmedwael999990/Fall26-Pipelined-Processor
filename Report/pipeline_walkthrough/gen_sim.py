@@ -102,15 +102,15 @@ def stage_info(op, st, uop=1, taken=True, hw=False):
     br = c.get('br', 'BR_NONE')
     nets, txt = [], ''
     if st == 'F':
-        nets = ['pc', 'pc_inc', 'pc_next', 'q_a@IFID', 'adv@PC']
+        nets = ['pc', 'pc_inc', 'pc_next', 'q_a@IRM', 'adv@PC']
         txt = (f'PC holds the address of {op}. pc[11:0] goes to RAM port A; at the end of the cycle the RAM latches it and '
-               f'PC &larr; PC + 1 (adv = 1).')
+               f'PC &larr; PC + 1 (stall_fd = 0).')
         if hw:
             txt = 'The hardware interrupt has no fetch: the hazard unit accepted it (prep), froze the PC and cleared IF/ID.'
             nets = ['prep', 'ifid_clear']
     elif st == 'D':
         nets = ['q_a@IRM', 'ir', 'dec@IDEX', 'issue', 'ifv']
-        parts = [f'IR = the word of {op}; the control unit decodes opcode {OPS.index(op):05b}.']
+        parts = [f'q_a = the word of {op}, straight from RAM port A (not a pipeline register); the control unit decodes opcode {OPS.index(op):05b}.']
         if hw:
             nets = ['HWINT_WORD', 'inj', 'ir', 'dec@IDEX', 'issue', 'pc@RD2M', 'rd2']
             parts = ['inj = 1: the IR mux passes the constant "INT 1" word, so the interrupt enters as an INT micro-op.',
@@ -137,7 +137,7 @@ def stage_info(op, st, uop=1, taken=True, hw=False):
             parts = ['HLT stops in ID: halt_set = 1, the CPU enters halted. Nothing after it is issued and the PC freezes.']
             nets = ['q_a@IRM', 'ir', 'dec@HZ']
         else:
-            parts.append('Hazard unit: issue = 1 &rarr; ID/EX1.valid.')
+            parts.append('Hazard unit: bubble_ex1 = 0 &rarr; ID/EX1.valid = 1.')
         txt = ' '.join(parts)
     elif st == 'E1':
         nets = ['e1_v', 'e1_we']
@@ -191,7 +191,7 @@ def stage_info(op, st, uop=1, taken=True, hw=False):
             parts.append('Stack: addr_b = ' + ('SP + 1, SP &larr; SP + 1.' if b('pop') else 'SP, SP &larr; SP &minus; 1.'))
         if b('we'):
             nets += ['e2_we', 'we_b', 'e2_data']
-            parts.append('we_b = 1: the RAM writes data_b at the end of EX2.')
+            parts.append('wr_en_b = 1: the RAM writes data_b at the end of EX2.')
         if b('memread') or b('ret'):
             parts.append('The RAM samples addr_b at the end of EX2; the word comes out on q_b in MEM.')
         if br != 'BR_NONE':
@@ -424,9 +424,9 @@ def program(run, asm_path, title, note):
                 txt = ('SWAP micro-op 1 is issued to EX1 this cycle. The same word stays in IF/ID (PC holds) and is '
                        'decoded again next cycle as micro-op 2.')
             elif stalled:
-                txt = 'Stalled in ID this cycle (see the events below); PC and IF/ID hold, a bubble enters EX1.'
+                txt = 'Stalled in ID this cycle (see the events below): stall_fd = 1, so PC and IF/ID hold; bubble_ex1 = 1, so a bubble enters EX1.'
             if s == 'E1' and i['stages'].get(cyc + 1) == 'x':
-                txt = 'Killed: a jump is taken in EX2 this cycle, so e1_we = 0 and this instruction writes nothing.'
+                txt = 'Killed: a jump is taken in EX2 this cycle, so bubble_ex2 = 1 and this instruction writes nothing.'
                 ws = sel(['e1_v'])
             wires += [[k, i['color']] for k in ws]
             stage_txt[s] = dict(i=n, text=txt)
@@ -445,12 +445,12 @@ def program(run, asm_path, title, note):
                     for m in occ.get(s, []):
                         if inst[m].get('ret'):
                             why = 'a RET/RTI is in flight, so nothing new is issued until the return address arrives'
-                ev.append(['stall', f'<b>{i["name"]}</b> waits in ID: {why}. PC holds, a bubble goes to EX1.'])
+                ev.append(['stall', f'<b>{i["name"]}</b> waits in ID: {why}. stall_fd = 1 (PC holds), bubble_ex1 = 1 (a bubble goes to EX1).'])
             if i.get('halt') and i['stages'].get(cyc) == 'D' and min(k for k, v in i['stages'].items() if v == 'D') == cyc:
                 ev.append(['halt', 'HLT reached ID: the CPU is halted (only RESET restarts it).'])
         if flush_next:
             for m in occ.get('E2', []):
-                ev.append(['flush', f'<b>{inst[m]["name"]}</b> is taken in EX2: flush. The instructions in IF/ID, ID and EX1 are discarded; PC &larr; target.'])
+                ev.append(['flush', f'<b>{inst[m]["name"]}</b> is taken in EX2: flush = 1. ifid_clear, bubble_ex1 and bubble_ex2 discard the instructions in IF, ID and EX1; PC &larr; target.'])
                 wires += [[k, -1] for k in sel(['flush'])]
         # forwarding into EX1
         for n in occ.get('E1', []):
@@ -503,8 +503,8 @@ PROGS = [
     program('testcase2', A + 'testcase2.asm', 'CALL, INT 0, INT 1', 'Extra program: CALL/RET, software interrupts INT 0 and INT 1 with RTI.'),
 ]
 
-STAGEX = {'F': 400, 'D': 1230, 'E1': 2060, 'E2': 2930, 'M': 3560, 'W': 4130}
-data = dict(wires=W, shapes=SHAPES, instr=INSTR, progs=PROGS, stagex=STAGEX, view=[90, 0, 4690, 1900])
+STAGEX = {'F': 400, 'D': 1230, 'E1': 2060, 'E2': 3084, 'M': 3865, 'W': 4435}
+data = dict(wires=W, shapes=SHAPES, instr=INSTR, progs=PROGS, stagex=STAGEX, view=[90, 0, 4995, 2068])
 out = SCR + '/sim/data.json'
 json.dump(data, open(out, 'w'), separators=(',', ':'))
 print(os.path.getsize(out), 'bytes;', len(W), 'wires;', len(INSTR), 'instruction views;', [len(p['cycles']) for p in PROGS])
