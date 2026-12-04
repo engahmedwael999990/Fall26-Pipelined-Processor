@@ -57,6 +57,44 @@ OPS = ['NOP', 'HLT', 'SETC', 'NOT', 'INC', 'OUT', 'IN', 'MOV', 'SWAP', 'ADD', 'S
        'PUSH', 'POP', 'LDM', 'LDD', 'STD', 'JZ', 'JN', 'JC', 'JMP', 'CALL', 'RET', 'INT', 'RTI']
 
 
+# 1-bit nets: display name, inverted (the wire carries NOT of the RTL signal's polarity)
+BITNAME = {
+    'adv': ('stall_fd', True), 'issue': ('bubble_ex1', True), 'e1_we': ('bubble_ex2', True),
+    'flush': ('flush', False), 'ifid_clear': ('ifid_clear', False), 'load_use': ('load_use', False),
+    'prep': ('prep', False), 'inj': ('inj', False), 'vec1': ('vec1', False), 'vec2': ('vec2', False),
+    'm_ret': ('m_ret', False), 'm_rti': ('m_rti', False), 'ifv': ('valid', False), 'e1_v': ('valid', False),
+    'e2_v': ('valid', False), 'we_b': ('wr_en_b', False), 'e2_int_v': ('int_en', False), 'm_wr_i': ('reg_wr_en', False),
+    'm_memread_i': ('memread', False), 'm_ret_i': ('ret', False), 'm_rti_i': ('rti', False), 'swap_ph': ('swap_ph', False),
+    'm_wr': ('reg_wr_en', False), 'm_memread': ('memread', False), 'w_wr': ('wr_en', False), 'sh_cnt_nz': ('cnt!=0', False),
+    'e2_wr': ('reg_wr_en', False), 'e2_memread': ('memread', False), 'e2_outp': ('out_en', False), 'e2_int': ('int', False),
+    'e2_ret': ('ret', False), 'e2_rti': ('rti', False), 'e2_stk': ('stk', False), 'e2_pop': ('pop', False),
+    'e2_we': ('mem_wr_en', False), 'outp_v': ('out_en', False), 'sp_en': ('sp_en', False),
+    'e1.wr': ('reg_wr_en', False), 'e1.memread': ('memread', False), 'e1.ret': ('ret', False), 'e1.rti': ('rti', False),
+    'e1.outp': ('out_en', False), 'e1.int': ('int', False), 'e1.stk': ('stk', False), 'e1.we': ('mem_wr_en', False),
+    'e1.pop': ('pop', False), 'e1.fzn': ('zn_en', False), 'e1.shift': ('sh_sel', False), 'e1.sx': ('sx', False),
+    'z': ('Z', False), 'n': ('N', False), 'c': ('C', False),
+}
+
+
+def bits_for(wire_ids, value):
+    """One badge per 1-bit net: [wire index, name, value]. value(net) -> 0/1 or None."""
+    best = {}
+    for k in wire_ids:
+        net = W[k]['net']
+        if net not in BITNAME:
+            continue
+        if net not in best or (W[best[net]]['tap'] and not W[k]['tap']):
+            best[net] = k
+    out = []
+    for net, k in best.items():
+        v = value(net)
+        if v is None:
+            continue
+        nm, inv = BITNAME[net]
+        out.append([k, nm, (1 - v) if inv else v])
+    return out
+
+
 def ctrl(op, uop=1):
     key = op if op != 'SWAP' else f'SWAP (uop{uop})'
     d = {k: v.strip("'") for k, v in CTRL[key].items()}
@@ -282,7 +320,16 @@ for op in OPS:
             if op == 'HLT' and st not in ('F', 'D'):
                 break
             ws, txt = stage_info(op, st, uop, tk)
-            stages.append(dict(st=st, wires=ws, text=txt))
+
+            def ins_value(net, uop=uop, tk=tk):
+                if net in ('adv', 'issue', 'e1_we'):
+                    return 1               # stall_fd = bubble_ex1 = bubble_ex2 = 0 for a single instruction
+                if net == 'swap_ph':
+                    return uop - 1
+                if net in ('z', 'n', 'c'):
+                    return 1 if tk else 0
+                return 1
+            stages.append(dict(st=st, wires=ws, text=txt, bits=bits_for(ws, ins_value)))
         label = EXAMPLE[op] + (f'  (micro-op {uop})' if op == 'SWAP' else '') + \
             ('' if op not in ('JZ', 'JN', 'JC') else ('  (taken)' if tk else '  (not taken)'))
         INSTR.append(dict(op=op, label=label, summary=SUMMARY[op], opcode=f'{OPS.index(op):05b}', stages=stages))
@@ -376,8 +423,27 @@ def swap_issue_factory(inst):
     return swap_issue
 
 
+CTLNAMES = ['adv', 'issue', 'flush', 'ifid_clear', 'e1_we', 'load_use', 'prep', 'inj', 'vec1', 'vec2', 'm_ret', 'ifv',
+            'e1_v', 'e2_v', 'halted', 'we_b', 'e2_int_v', 'm_wr_i', 'm_memread_i', 'm_ret_i', 'm_rti_i', 'swap_ph',
+            'm_rti', 'm_wr', 'm_memread', 'w_wr', 'sh_cnt_nz', 'e2_wr', 'e2_memread', 'e2_outp', 'e2_int', 'e2_ret',
+            'e2_rti', 'e2_stk', 'e2_pop', 'e2_we', 'outp_v', 'sp_en', 'e1.wr', 'e1.memread', 'e1.ret', 'e1.rti',
+            'e1.outp', 'e1.int', 'e1.stk', 'e1.we', 'e1.pop', 'e1.fzn', 'e1.shift', 'e1.sx', 'irq_pend', 'in_isr',
+            'issue_n', 'complete', 'halt_set']
+
+
+def load_ctl(run):
+    """Control-signal values during each cycle (ctl.txt from the VHDL run; bit string is MSB first)."""
+    out = {}
+    for line in open(f'{F26}/build/runs/{run}/ctl.txt'):
+        c, bitstr = line.split()
+        bitstr = bitstr[::-1]
+        out[int(c)] = {nm: int(bitstr[i]) for i, nm in enumerate(CTLNAMES)}
+    return out
+
+
 def program(run, asm_path, title, note):
     mem, lst = assemble(open(asm_path).read())
+    CT = load_ctl(run)
     src = {a: s.split('#')[0].strip() for a, w, s in lst}
     rows = load(run)
     inst = instances(rows, src)
@@ -471,6 +537,38 @@ def program(run, asm_path, title, note):
                         ev.append(['fwd', f'<b>{i["name"]}</b> gets R{src_reg} (operand {lab}) from <b>{nm}</b>, the result of {p["name"]}.'])
                         wires += [[k, -2] for k in sel([f'{net}@{mux}'])]
                         break
+        # hazard / gate outputs during stalls, flushes, redirects and bubbles
+        cv = CT.get(cyc, {})
+        extra = []
+        if cv.get('load_use'):
+            extra += ['load_use']
+        if not cv.get('adv', 1) and not cv.get('halted'):
+            extra += ['adv']
+        if not cv.get('issue', 1) and (cv.get('ifv') or cv.get('flush')):
+            extra += ['issue']
+        if cv.get('flush'):
+            extra += ['ifid_clear', 'e1_we', 'issue']
+        if cv.get('m_ret'):
+            extra += ['m_ret@ORC', 'ifid_clear']
+        if cv.get('vec1'):
+            extra += ['vec1@ORC', 'ifid_clear']
+        if cv.get('vec2'):
+            extra += ['vec2@ORC', 'vec2@MUXPC', 'ifid_clear']
+        if cv.get('prep'):
+            extra += ['prep', 'ifid_clear']
+        if not cv.get('e1_we', 1) and cv.get('e1_v'):
+            extra += ['e1_we']
+        if not cv.get('e2_v', 1) and CT.get(cyc - 1, {}).get('flush'):
+            extra += ['e2_v@GV', 'm_wr_i', 'we_b']
+        if extra:
+            have = {k for k, _ in wires}
+            wires += [[k, -1] for k in sel(extra) if k not in have]
+
+        def prog_value(net, cv=cv, r=byc.get(cyc)):
+            if net in ('z', 'n', 'c'):
+                return None if not r else (r['ccr'] >> 'znc'.index(net)) & 1
+            return cv.get(net)
+        bits = bits_for([k for k, _ in wires], prog_value)
         r, pr = byc.get(cyc), byc.get(cyc - 1)
         chg = []
         if r and pr:
@@ -485,7 +583,7 @@ def program(run, asm_path, title, note):
                 chg.append(f'OUT.PORT = {r["out"]:08X}')
             if r['intr'] == '1':
                 chg.append('INTR.IN pulse')
-        cycles.append(dict(c=cyc, stages={k: v for k, v in stage_txt.items()}, wires=wires, ev=ev, chg=chg,
+        cycles.append(dict(c=cyc, stages={k: v for k, v in stage_txt.items()}, wires=wires, bits=bits, ev=ev, chg=chg,
                            regs=[f'{x:08X}' for x in r['regs']] if r else None,
                            ccr=r['ccr'] if r else 0, sp=f'{r["sp"]:03X}' if r else '', pc=f'{r["f"]:03X}' if r else ''))
     return dict(id=run, title=title, note=note, inst=[dict(name=i['name'], color=i['color'], stages={str(k): v for k, v in i['stages'].items()}) for i in inst],

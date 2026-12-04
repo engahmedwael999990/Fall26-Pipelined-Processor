@@ -75,6 +75,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,.cell:focus-visibl
 @keyframes flow{from{stroke-dashoffset:36}to{stroke-dashoffset:0}}
 @media (prefers-reduced-motion:reduce){.wire{animation:none;stroke-dasharray:none}}
 .blk{fill-opacity:.13;stroke-width:4;stroke-opacity:.9}
+.bit rect{stroke:#17212b;stroke-width:2.5}.bit.b1 rect{fill:#17212b}.bit.b0 rect{fill:#ffffff}
+.bit text{font:600 22px var(--f-mono)}.bit.b1 text{fill:#ffffff}.bit.b0 text{fill:#17212b}
+.bitkey{display:inline-block;font:600 .72rem var(--f-mono);padding:.08rem .35rem;border-radius:3px;border:1.5px solid #17212b;background:#17212b;color:#fff}
+.bitkey.b0k{background:#fff;color:#17212b}
 .hint{font-size:.8rem;color:var(--muted);margin:.35rem 0 0}
 .legend{display:flex;flex-wrap:wrap;gap:.9rem;font-size:.82rem;color:var(--muted);margin-top:.5rem}
 .legend span{display:inline-flex;align-items:center;gap:.35rem}
@@ -157,7 +161,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,.cell:focus-visibl
 <div class="strip" id="strip"></div>
 <div class="plate" id="plate"><svg id="sch" viewBox="90 0 4995 2068" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Processor schematic with the wires used in this step highlighted">
   <image href="schema.png" x="90" y="0" width="4995" height="2068"/>
-  <g id="blocks"></g><g id="halos"></g><g id="flows"></g>
+  <g id="blocks"></g><g id="halos"></g><g id="flows"></g><g id="bits"></g>
 </svg></div>
 <p class="hint">Drag to move around the schematic, use the zoom buttons, or click a cell of the chart. Arrow keys step.</p>
 <div class="legend" id="legend"></div>
@@ -217,6 +221,18 @@ function drawWires(list){
   }
 }
 
+function drawBits(bits){
+  const g=$('bits');g.innerHTML='';if(!bits)return;
+  for(const [k,nm,v] of bits){
+    const w=D.wires[k];if(!w)continue;let best=w.pts[0],bl=-1;
+    for(let i=0;i<w.pts.length-1;i++){const a=w.pts[i],b=w.pts[i+1];const l=Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1]);if(l>bl){bl=l;best=[(a[0]+b[0])/2,(a[1]+b[1])/2]}}
+    const t=`${nm} = ${v}`,fs=22,wd=t.length*fs*0.62+16,ht=fs+12;
+    const gr=document.createElementNS(svgNS,'g');gr.setAttribute('class','bit '+(v?'b1':'b0'));
+    gr.innerHTML=`<title>${t}</title><rect x="${best[0]-wd/2}" y="${best[1]-ht/2}" width="${wd}" height="${ht}" rx="7"/><text x="${best[0]}" y="${best[1]+fs*0.36}" text-anchor="middle">${t}</text>`;
+    g.appendChild(gr);
+  }
+}
+
 function buildPicker(){
   const p=$('picker');p.innerHTML='';
   for(const [g,ops] of GROUPS){
@@ -261,7 +277,7 @@ function render(reset){
     $('now').textContent=`${SN[s.st]} \u00b7 step ${step+1}/${n}`;
     const occ={};occ[s.st]={n:ins.label.split('  ')[0],c:0};
     $('strip').innerHTML=stripHTML(occ,s.st);
-    drawWires(s.wires.map(k=>[k,0]));
+    drawWires(s.wires.map(k=>[k,0]));drawBits(s.bits);
     if(follow)setVB(REG[VIEWFOR[s.st]]);
     // chart: one row
     let h=`<div class="hd"></div>`+ins.stages.map((x,i)=>`<div class="hd${i===step?' col':''}" data-i="${i}">cycle ${i+1}</div>`).join('');
@@ -277,7 +293,7 @@ function render(reset){
     if(ins.op==='HLT')ev.push(['halt','After HLT nothing is issued; only RESET.IN restarts the CPU.']);
     $('events').innerHTML=ev.length?ev.map(e=>`<div class="${e[0]}">${e[1]}</div>`).join(''):'<span class="none">No hazards: results are forwarded to the next instructions.</span>';
     $('regs').innerHTML='<span class="none">Pick "Program replay" to see real register values.</span>';
-    $('legend').innerHTML=`<span><i class="sw" style="background:${col(0)}"></i>wires and blocks used by this instruction in ${SN[s.st]}</span>`;
+    $('legend').innerHTML=`<span><i class="sw" style="background:${col(0)}"></i>wires and blocks used by this instruction in ${SN[s.st]}</span><span><b class="bitkey">sig = 1</b><b class="bitkey b0k">sig = 0</b>value of a 1-bit signal on its wire</span>`;
   } else {
     document.querySelectorAll('#progtabs button').forEach(b=>b.setAttribute('aria-pressed',String(b.id==='prog-'+progIdx)));
     const P=D.progs[progIdx], n=P.cycles.length; step=Math.max(0,Math.min(step,n-1));
@@ -288,7 +304,7 @@ function render(reset){
     const occ={};for(const s of ST){const t=C.stages[s];if(t){const I=P.inst[t.i];occ[s]={n:I.name,c:I.color}}}
     const held=C.ev.some(e=>e[0]==='stall'||e[0]==='halt');
     $('strip').innerHTML=stripHTML(occ,null);
-    drawWires(C.wires);
+    drawWires(C.wires);drawBits(C.bits);
     if(follow)setVB(REG.all);
     // chart
     const cols=[];for(let c=P.first;c<=P.last;c++)cols.push(c);
@@ -307,7 +323,7 @@ function render(reset){
     $('events').innerHTML=ev.length?ev.join(''):'<span class="none">Nothing special: every stage just hands its instruction to the next one.</span>';
     $('regs').innerHTML=regsHTML(C.regs,C.chg,C.ccr,C.sp,C.pc);
     $('legend').innerHTML=`<span><i class="sw" style="background:${col(0)}"></i><i class="sw" style="background:${col(1)}"></i><i class="sw" style="background:${col(2)}"></i>one colour per instruction (same as the chart)</span>
-      <span><i class="sw" style="background:${col(-2)}"></i>forwarding lane in use</span><span><i class="sw" style="background:${col(-1)}"></i>flush</span>`;
+      <span><i class="sw" style="background:${col(-2)}"></i>forwarding lane in use</span><span><i class="sw" style="background:${col(-1)}"></i>flush, stall, bubble: hazard-unit and gate outputs</span><span><b class="bitkey">sig = 1</b><b class="bitkey b0k">sig = 0</b>value of a 1-bit signal during this cycle (from the VHDL run)</span>`;
   }
   $('play').textContent=timer?'Pause':'Play';
   stop.keep=false;
